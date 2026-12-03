@@ -70,6 +70,19 @@ QUALITY_WEIGHTS_EXTRA = {
         "sq": 360,
     },
 }
+### custom ###
+CODEC_WEIGHTS = {
+    "avc": 10,
+    "avc1": 10,
+    "h264": 10,
+    "hvc": 11,
+    "hvc1": 11,
+    "hevc": 11,
+    "h265": 11,
+    "av01": 12,
+    "vp09": 13,
+}
+### /custom ###
 
 FILTER_OPERATORS = {
     "<": operator.lt,
@@ -106,13 +119,13 @@ def stream_weight(stream: str) -> tuple[float, str]:
         if stream in weights:
             return weights[stream], group
 
-    match = re.match(r"^(\d+)(k|p)?(\d+)?(\+)?(?:[a_](\d+)k)?(?:_(alt)(\d)?)?$", stream)
+    match = re.match(r"^(\d+)(k|p)?(\d+)?(\+)?(?:[a_](\d+)k)?(?:_([^_]+))?(?:_(alt)(\d)?)?$", stream) ### custom ###
 
     if match:
         weight = 0.0
 
-        if match.group(6):
-            if match.group(7):
+        if match.group(7):      ### custom ###
+            if match.group(8):  ### custom ###
                 weight -= ALT_WEIGHT_MOD * int(match.group(7))
             else:
                 weight -= ALT_WEIGHT_MOD
@@ -135,6 +148,9 @@ def stream_weight(stream: str) -> tuple[float, str]:
 
             if match.group(5):  # bit rate classifier for resolution
                 weight += int(match.group(5)) / BIT_RATE_WEIGHT_RATIO
+            
+            if match.group(6):  ### custom ###
+                weight += CODEC_WEIGHTS.get(match.group(6).lower(), 0)  ### custom ###
 
             return weight, "pixels"
 

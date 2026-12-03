@@ -171,6 +171,16 @@ class HLSPlaylist:
 
         if prefix:
             name = f"{prefix}{name}"
+            
+        ### custom ###
+            if self.stream_info.codecs:
+                names["codec"] = self.stream_info.codecs[0].split('.')[0]
+                names["codec_full"] = self.stream_info.codecs[0]
+
+            curr_codec = names.get("codec")
+            if curr_codec:
+                name = f"{name}_{curr_codec}"
+            ### /custom ###
 
         return name
 

@@ -1264,6 +1264,29 @@ def build_parser():
             Default is 3.
         """,
     )
+    ### custom ###
+    transport_dash.add_argument(
+        "--dash-start-offset",
+        type=hours_minutes_seconds_float,
+        metavar="[[XX:]XX:]XX[.XX] | [XXh][XXm][XX[.XX]s]",
+        help="""
+            The amount of time to skip from the beginning of the stream.
+            For live streams, this is a negative offset from the end of the stream (rewind).
+
+            Default is 0.
+        """,
+    )
+    transport_dash.add_argument(
+        "--dash-duration",
+        type=hours_minutes_seconds_float,
+        metavar="[[XX:]XX:]XX[.XX] | [XXh][XXm][XX[.XX]s]",
+        help="""
+            Limit the playback duration, useful for watching segments of a stream.
+            The actual duration may be slightly longer, as it is rounded to the nearest DASH segment.
+
+            Default is unlimited.
+        """,
+    ) ### /custom 
 
     transport_ffmpeg.add_argument(
         "--ffmpeg-ffmpeg",
@@ -1603,6 +1626,7 @@ _ARGUMENT_TO_SESSIONOPTION: list[tuple[str, str, Callable[[Any], Any] | type | N
     ("http_timeout", "http-timeout", None),
     # stream transport arguments
     ("hls_duration", "hls-duration", None),  # deprecated options must come first
+    ("dash_duration", "dash-duration", None), ### custom ### # deprecated options must come first
     ("hls_segment_queue_threshold", "hls-segment-queue-threshold", None),  # deprecated options must come first
     ("ringbuffer_size", "ringbuffer-size", None),
     ("mux_subtitles", "mux-subtitles", None),
@@ -1623,6 +1647,7 @@ _ARGUMENT_TO_SESSIONOPTION: list[tuple[str, str, Callable[[Any], Any] | type | N
     ("hls_segment_key_uri", "hls-segment-key-uri", None),
     ("hls_audio_select", "hls-audio-select", None),
     ("dash_manifest_reload_attempts", "dash-manifest-reload-attempts", None),
+    ("dash_start_offset", "dash-start-offset", None), ### custom ###
     ("ffmpeg_ffmpeg", "ffmpeg-ffmpeg", None),
     ("ffmpeg_no_validation", "ffmpeg-no-validation", None),
     ("ffmpeg_verbose", "ffmpeg-verbose", None),

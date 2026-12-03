@@ -19,6 +19,7 @@ from streamlink.stream.stream import Stream
 from streamlink.utils.l10n import Language
 from streamlink.utils.parse import parse_xml
 from streamlink.utils.times import now
+from streamlink.loss_check import check_segment    ### custom ###
 
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ class DASHStreamWriter(SegmentedStreamWriter[DASHSegment, Response]):
                 log.warning(f"{self.reader.mime_type} segment {segment.name}: aborted")
                 return
             self.reader.buffer.write(chunk)
+            self.reader.worker.check_seg.add(segment.num)  ### custom ###
 
         log.debug(f"{self.reader.mime_type} segment {segment.name}: completed")
 
@@ -92,6 +94,10 @@ class DASHStreamWorker(SegmentedStreamWorker[DASHSegment, Response]):
 
         self.manifest_reload_retries = self.session.options.get("dash-manifest-reload-attempts")
         self.duration_limit = self.stream.duration or self.duration_limit
+        ### custom ###
+        self.duration_offset_start = int(self.session.options.get("dash-start-offset") or 0)
+        self.check_seg = set()
+        ### /custom ###
 
     @contextmanager
     def sleeper(self, duration):
@@ -110,52 +116,112 @@ class DASHStreamWorker(SegmentedStreamWorker[DASHSegment, Response]):
 
     def iter_segments(self):
         init = True
+        start_timestamp = self.stream.startTimestamp    ### custom ###
         back_off_factor = 1
-        while not self.closed:
-            # find the representation by ID
-            representation = self.mpd.get_representation(self.reader.ident)
+        try:
+            while not self.closed:
+                # find the representation by ID
+                representation = self.mpd.get_representation(self.reader.ident)
 
-            if self.mpd.type == "static":
-                refresh_wait = 5
-            else:
-                refresh_wait = (
-                    max(
-                        self.mpd.minimumUpdatePeriod.total_seconds(),
-                        representation.period.duration.total_seconds() if representation else 0,
-                    )
-                    or 5
-                )
-
-            with self.sleeper(refresh_wait * back_off_factor):
-                if not representation:
-                    continue
-
-                queued = False
-                iter_segments = representation.segments(
-                    sequence=self.sequence,
-                    init=init,
-                    # sync initial timeline generation between audio and video threads
-                    timestamp=self.reader.timestamp if init else None,
-                )
-                for segment in iter_segments:
-                    if init and not segment.init:
-                        self.sequence = segment.num
-                        init = False
-                    queued |= yield segment
-
-                # close worker if type is not dynamic (all segments were put into writer queue)
-                if self.mpd.type != "dynamic":
-                    self.close()
-                    return
-
-                # Implicit end of stream
-                if self.check_queue_deadline(queued):
-                    return
-
-                if not self.reload():
-                    back_off_factor = max(back_off_factor * 1.3, 10.0)
+                if self.mpd.type == "static":
+                    refresh_wait = 5
                 else:
-                    back_off_factor = 1
+                    refresh_wait = (
+                        max(
+                            self.mpd.minimumUpdatePeriod.total_seconds(),
+                            representation.period.duration.total_seconds() if representation else 0,
+                        )
+                        or 5
+                    )
+
+                with self.sleeper(refresh_wait * back_off_factor):
+                    if not representation:
+                        continue
+
+                    queued = False
+                    iter_segments = representation.segments(
+                        sequence=self.sequence,
+                        init=init,
+                        # sync initial timeline generation between audio and video threads
+                        timestamp=self.reader.timestamp if init else None,
+                    )
+                    ### custom ###
+                    iter_segments = list(iter_segments)
+
+                    if init and self.duration_offset_start != 0:
+                        self.sequence, skipped_duration = self.duration_to_sequence(self.duration_offset_start, iter_segments)
+                        start_timestamp += int(skipped_duration)
+                        init = False
+                    
+                    if iter_segments:
+                        log.debug(
+                            "; ".join([
+                                f"First Sequence: {iter_segments[0].num}",
+                                f"Last Sequence: {iter_segments[-1].num}",
+                            ]),
+                        )
+                        log.debug(
+                            "; ".join([
+                                f"Start offset: {self.duration_offset_start}",
+                                f"Duration: {self.duration_limit}",
+                                f"Start Sequence: {self.sequence}",
+                            ]),
+                            )
+                        for segment in iter_segments:
+                            # if self.mpd.type == "static" and segment.num < self.sequence:
+                            #     continue
+                            log.debug(f"current SegNum: {segment.num}") 
+                            ### /custom ###
+                            if init and not segment.init:
+                                self.sequence = segment.num
+                                init = False
+                            queued |= yield segment
+
+                    # close worker if type is not dynamic (all segments were put into writer queue)
+                    if self.mpd.type != "dynamic":
+                        self.close()
+                        return
+
+                    # Implicit end of stream
+                    if self.check_queue_deadline(queued):
+                        return
+
+                    if not self.reload():
+                        back_off_factor = max(back_off_factor * 1.3, 10.0)
+                    else:
+                        back_off_factor = 1
+        finally:
+            ### custom ###
+            self.exit_handler(self.duration, start_timestamp)
+    
+    def exit_handler(self, total_duration, start_timestamp):
+        log.info(f"exit_handler executed.\n")
+        try:
+            check_segment(sorted(list(self.check_seg), key=int), 
+                    start_timestamp, total_duration, self.session.options.get("loss-check-file"))
+        except Exception as e:
+            log.info(f"############ LOSSCHECK FAILED ############\n{e}")
+            pass
+
+    def duration_to_sequence(self, duration: float, segments: list[DASHSegment]) -> Tuple[int, float]:
+        d = 0.0
+        default = -1
+        prev_d = 0.0
+
+        segments_order = segments if duration >= 0 else reversed(segments)
+
+        for segment in segments_order:
+            if d >= abs(duration):
+                return segment.num, prev_d
+            prev_d = d
+            d += segment.duration
+            default = segment.num
+
+        # could not skip far enough, so return the default
+        return default, 0
+
+    ### /custom ###
+
 
     def reload(self):
         if self.closed:
@@ -229,6 +295,7 @@ class DASHStream(Stream):
         video_representation: Representation | None = None,
         audio_representation: Representation | None = None,
         duration: float | None = None,
+        startTimestamp: Datetime | None = None,  ### custom ###
         **kwargs,
     ):
         """
@@ -245,6 +312,7 @@ class DASHStream(Stream):
         self.video_representation = video_representation
         self.audio_representation = audio_representation
         self.duration = duration
+        self.startTimestamp = startTimestamp        ### custom ###
         self.args = session.http.valid_request_args(**kwargs)
 
     def __json__(self):  # ruff: ignore[bad-dunder-method-name]

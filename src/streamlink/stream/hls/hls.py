@@ -33,6 +33,8 @@ from streamlink.utils.l10n import Language
 from streamlink.utils.num import to_float
 from streamlink.utils.thread import wait_for_all_events
 from streamlink.utils.times import now
+from streamlink.utils.times import fromtimestamp, now ### custom ###
+from streamlink.loss_check import check_segment    ### custom ###
 
 
 if TYPE_CHECKING:
@@ -330,6 +332,7 @@ class HLSStreamWriter(SegmentedStreamWriter[HLSSegment, Response]):
             decrypted_chunk = decryptor.decrypt(encrypted_chunk)
             chunk = unpad(decrypted_chunk, AES.block_size, style="pkcs7")
             self._write_into_buffer(iter([chunk]))
+            self.reader.worker.check_seg.add(segment.num)  ### custom ###
         except ValueError as err:
             log.error(f"Error while decrypting segment {segment.num}: {err}")
             return False
@@ -339,6 +342,7 @@ class HLSStreamWriter(SegmentedStreamWriter[HLSSegment, Response]):
     def _write_plain(self, segment: HLSSegment, response: Response) -> bool:
         try:
             self._write_into_buffer(self.iter_segment_content(segment, response))
+            self.reader.worker.check_seg.add(segment.num)  ### custom ###
         except (ChunkedEncodingError, ContentDecodingError, ConnectionError) as err:
             log.error(f"Download of segment {segment.num} failed: {err}")
             return False
@@ -413,6 +417,8 @@ class HLSStreamWorker(SegmentedStreamWorker[HLSSegment, Response]):
                 self.reload_time = 0.0
         self._reload_time: float = self._RELOAD_TIME_DEFAULT
         self._reload_last: datetime = now()
+        self.playlist_start_time: datetime = fromtimestamp(0)       ### custom ###
+        self.check_seg = set()         ### custom ###
 
         self.passthrough_encrypted = self.session.options.get("stream-passthrough-encrypted")
 
@@ -586,23 +592,39 @@ class HLSStreamWorker(SegmentedStreamWorker[HLSSegment, Response]):
                     f"End Sequence: {self.playlist_end}",
                 ]),
             )
+        
+        if self.playlist_start_time.timestamp()==0 and self.playlist_segments[0].date is not None:  ### custom ###
+            self.playlist_start_time = self.playlist_segments[0].date    ### custom ###
 
-        while not self.closed:
-            queued = False
-            for segment in self.playlist_segments:
-                if not self.valid_segment(segment):
-                    continue
-                queued |= yield segment
+        try:
+            while not self.closed:
+                queued = False
+                for segment in self.playlist_segments:
+                    if not self.valid_segment(segment):
+                        continue
+                    queued |= yield segment
 
-            # End of stream
-            if self.closed or self.playlist_end is not None and (not queued or self.sequence > self.playlist_end):
-                return
+                # End of stream
+                if self.closed or self.playlist_end is not None and (not queued or self.sequence > self.playlist_end):
+                    return
 
-            # Implicit end of stream
-            if self.check_queue_deadline(queued):
-                return
+                # Implicit end of stream
+                if self.check_queue_deadline(queued):
+                    return
 
-            self.wait_and_reload()
+                self.wait_and_reload()
+        ### custom ###
+        finally:
+            self.exit_handler()
+        
+    def exit_handler(self):
+        try:
+            check_segment(sorted(list(self.check_seg), key=int), self.playlist_start_time.timestamp(), self.duration, self.session.options.get("loss-check-file"))
+        except Exception as e:
+            log.info(f"############ LOSSCHECK FAILED ############\n{e}")
+            pass
+        ### /custom ###
+            
 
 
 class HLSStreamReader(FilteredStream, SegmentedStreamReader[HLSSegment, Response]):
@@ -948,6 +970,10 @@ class HLSStream(HTTPStream):
                     duration=duration,
                     **kwargs,
                 )
+            
+            ### custom ###
+            # stream.stream_info = playlist.stream_info
+            ### /custom ###
 
             streams[stream_name] = stream
 

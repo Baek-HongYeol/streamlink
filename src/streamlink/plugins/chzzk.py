@@ -19,6 +19,7 @@ from streamlink.plugin.api import validate
 from streamlink.stream.dash import DASHStream
 from streamlink.stream.hls import HLSStream, HLSStreamReader, HLSStreamWorker
 from streamlink.utils.url import update_qsd
+from time import strptime, mktime ### custom ###
 
 
 log = getLogger(__name__)
@@ -61,9 +62,9 @@ class ChzzkHLSStream(HLSStream):
 
 
 class ChzzkAPI:
-    _CHANNELS_LIVE_DETAIL_URL = "https://api.chzzk.naver.com/service/v2/channels/{channel_id}/live-detail"
+    _CHANNELS_LIVE_DETAIL_URL = "https://api.chzzk.naver.com/service/v3.3/channels/{channel_id}/live-detail?cu=True&tm=True" ### custom ###
     _CHANNELS_LIVE_PLAYBACK_URL = "https://api.chzzk.naver.com/service/v1/channels/{channel_id}/live-playback-json"
-    _VIDEOS_URL = "https://api.chzzk.naver.com/service/v2/videos/{video_id}"
+    _VIDEOS_URL = "https://api.chzzk.naver.com/service/v3/videos/{video_id}"        ### custom ###
     _CLIP_URL = "https://api.chzzk.naver.com/service/v1/play-info/clip/{clip_id}"
 
     _LIVE_PLAYBACK_JSON_SCHEMA = validate.none_or_all(
@@ -173,6 +174,7 @@ class ChzzkAPI:
                 "videoId": validate.any(str, None),
                 "videoTitle": validate.any(str, None),
                 "videoCategory": validate.any(str, None),
+                "liveOpenDate": validate.any(str, None),    ### custom ###
                 "adult": bool,
                 "channel": validate.all(
                     {"channelName": str},
@@ -189,6 +191,7 @@ class ChzzkAPI:
                 "channel",
                 "videoTitle",
                 "videoCategory",
+                "liveOpenDate",         ### custom ###
             ),
         )
 
@@ -214,6 +217,8 @@ class ChzzkAPI:
                 validate.get("ownerChannel"),
                 validate.get("contentTitle"),
                 validate.transform(lambda _: None),
+                validate.transform(lambda _: None),     ### custom ###
+                validate.transform(lambda _: None),     ### custom ###
             )),
         )
 
@@ -299,7 +304,7 @@ class Chzzk(Plugin):
         adult, in_key, vod_id, live_rewind_playback_json, *metadata = data
 
         if in_key is not None and vod_id is not None:
-            self.id, self.author, self.title, self.category = metadata
+            self.id, self.author, self.title, self.category, liveOpenDate = metadata ### custom ###
 
             for name, stream in DASHStream.parse_manifest(
                 self.session,
@@ -307,6 +312,10 @@ class Chzzk(Plugin):
                 headers={"Accept": "application/dash+xml"},
             ).items():
                 if stream.video_representation and stream.video_representation.mimeType == "video/mp2t":
+                    ### custom ###
+                    if liveOpenDate:
+                        stream.startTimestamp = mktime(strptime(liveOpenDate, '%Y-%m-%d %H:%M:%S'))
+                    ### /custom ###
                     yield name, stream
             return
 

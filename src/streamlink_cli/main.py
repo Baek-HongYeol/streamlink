@@ -517,6 +517,7 @@ def handle_stream(plugin: Plugin, streams: Mapping[str, Stream], stream_name: st
             elif args.player_continuous_http and not file_output:
                 return output_stream_http(plugin, streams, formatter)
             else:
+                stream.session.set_option("loss-check-file", file_output)   ### custom ###
                 log.info(f"Opening stream: {name} ({stream_type})")
                 success = output_stream(stream, formatter)
 

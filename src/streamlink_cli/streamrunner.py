@@ -94,10 +94,14 @@ class StreamRunner:
         self,
         prebuffer: bytes,
         chunk_size: int = 8192,
+        stop_event: Event | None = None
     ) -> None:
         read = self.stream.read
         write = self.output.write
         progress = _noop
+        self.stop_event = stop_event   ### custom ###
+        if self.stop_event is not None:
+            print("stop_event is transferred.")
 
         if self.playerpoller:
             self.playerpoller.start()
@@ -113,7 +117,7 @@ class StreamRunner:
             del prebuffer
 
             # Don't check for stream.closed, so the buffer's contents can be fully read after the stream ended or was closed
-            while True:
+            while self.stop_event is None or not self.stop_event.is_set(): ### custom ###
                 try:
                     data = read(chunk_size)
                     if data == b"":
@@ -123,6 +127,11 @@ class StreamRunner:
 
                 write(data)
                 progress(data)
+            ### custom ###
+            if self.stop_event is not None and self.stop_event.is_set():
+                self.stop_event.clear() 
+                log.info("Runner stopped.")
+            ### /custom ###
 
         except _ReadError as err:
             raise OSError(f"Error when reading from stream: {err.__context__}, exiting") from err.__context__
