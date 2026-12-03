@@ -129,7 +129,6 @@ class StreamRunner:
                 progress(data)
             ### custom ###
             if self.stop_event is not None and self.stop_event.is_set():
-                self.stop_event.clear() 
                 log.info("Runner stopped.")
             ### /custom ###
 
